@@ -515,6 +515,8 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
   size_t valid = valid_indices.size() * fracEm.size() * gridz_filtered.size();
   vector<GalSED> allSED(valid, oneSED);
 
+  const vector<opa>& opaAll = get_opa_vector();
+
 #pragma omp parallel for schedule(dynamic)
   for (size_t itr = 0; itr != valid; ++itr) {
     auto search_idx = itr / (fracEm.size() * gridz_filtered.size());
@@ -557,7 +559,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
 
     // Opacity applied in rest-frame, depending on the redshift of the
     // source
-    oneSEDInt.applyOpa(get_opa_vector());
+    oneSEDInt.applyOpa(opaAll);
 
     // redshift the SED, and restrict it to the union of the filters
     // support.
@@ -598,7 +600,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
       oneEmInt.generateEmSpectra(40);
       // Opacity applied in rest-frame, depending on the redshift of
       // the source
-      oneEmInt.applyOpa(get_opa_vector());
+      oneEmInt.applyOpa(opaAll);
       // Save the emission lines rest-frame in the continuum SED
       oneSEDInt.fac_line = oneEmInt.fac_line;
       //

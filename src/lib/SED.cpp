@@ -377,25 +377,48 @@ void SED::sumSpectra(SED addSED, const double rescal) {
   auto [x2, y2] = to_tuple(addSED.lamb_flux);
 
   // addSED sampled at SED position
-  auto newy2 = fast_interpolate(x2, y2, x1, 0);
+  InterpolateCursor newy2_cursor(x2, y2, x1, 0);
   // SED sampled at addSED position
-  auto newy1 = fast_interpolate(x1, y1, x2, 0);
+  InterpolateCursor newy1_cursor(x1, y1, x2, 0);
 
   oneElVector allpoints;
   allpoints.reserve(x1.size() + x2.size());
-  for (size_t k = 0; k < x1.size(); k++) {
-    allpoints.emplace_back(x1[k], y1[k] + rescal * newy2[k]);
-  }
-  for (size_t k = 0; k < x2.size(); k++) {
-    allpoints.emplace_back(x2[k], newy1[k] + rescal * y2[k]);
+
+  double const* x1_next = x1.data();
+  double const* y1_next = y1.data();
+  double const* x2_next = x2.data();
+  double const* y2_next = y2.data();
+
+  double x_prev = 0;
+
+  size_t total = x1.size() + x2.size();
+  size_t i = 0;
+  while (i != total) {
+    if (i != 0) {
+      while (*x1_next == x_prev) {
+        x1_next += 1;
+      }
+      while (*x2_next == x_prev) {
+        x2_next += 1;
+      }
+    }
+    if (*x1_next <= *x2_next) {
+      double val1 = y1_next[0] + rescal * newy2_cursor.next();
+      allpoints.emplace_back(*x1_next, val1);
+      x_prev = *x1_next;
+      x1_next++;
+      y1_next++;
+    } else {
+      double val2 = newy1_cursor.next() + rescal * y2_next[0];
+      allpoints.emplace_back(*x2_next, val2);
+      x_prev = *x2_next;
+      x2_next++;
+      y2_next++;
+    }
+    i += 1;
   }
 
-  std::sort(allpoints.begin(), allpoints.end());
-  allpoints.erase(std::unique(allpoints.begin(), allpoints.end()),
-                  allpoints.end());
-
-  lamb_flux.clear();
-  lamb_flux = allpoints;
+  lamb_flux = std::move(allpoints);
 
   return;
 }
@@ -514,11 +537,11 @@ void SED::apply_extinction(const double ebv, const ext& oneext,
   auto [z, t] = to_tuple(lamb_flux);
   // interpolate the extinction curve at the position of the SED lambdas
   // extrapolations set to 0 so that the exponent in the for loop is 1
-  auto newext_val = fast_interpolate(x, y, z, 0);
+  InterpolateCursor newext_cursor(x, y, z, 0);
 
   for (size_t k = 0; k < z.size(); ++k) {
     double val = t[k];
-    double ext_val = newext_val[k];
+    double ext_val = newext_cursor.next();
     // Change the value of the flux according to the dust extinction
     lamb_flux[k].val *= pow(10., -0.4 * ebv * ext_val);
   }
@@ -554,12 +577,12 @@ void SED::apply_extinction_to_lines(double ebv, const ext& oneext) {
   auto [z, t] = to_tuple(fac_line);
   // interpolate the extinction curve at the position of the fac_line lambdas
   // extrapolations set to 0 so that the exponential in the for loop is 1
-  auto newext_val = fast_interpolate(x, y, z, 0);
+  InterpolateCursor newext_cursor(x, y, z, 0);
 
   for (size_t k = 0; k < fac_line.size(); k++) {
     double line_val = t[k];
     double line_lamb = z[k];
-    double ext_val = newext_val[k];
+    double ext_val = newext_cursor.next();
 
     double f = (ebvFac[k] + a * red);
     if (f > 1) f = 1.;
@@ -608,12 +631,12 @@ void SED::applyOpa(const vector<opa>& opaAll) {
   // interpolate the opacity curve at the position of the SED lambdas
   // extrapolations set to 1 so that the input spectrum is left untouched
   // by multiplication
-  auto newopa = fast_interpolate(x, y, z, 1);
+  InterpolateCursor newopa_cursor(x, y, z, 1);
 
   // directly modify the lamb_fluxes values for lambda<1215.67,
   // which is z.size()
   for (size_t k = 0; k < z.size(); ++k) {
-    lamb_flux[k].val *= newopa[k];
+    lamb_flux[k].val *= newopa_cursor.next();
   }
   return;
 }
@@ -745,13 +768,13 @@ vector<double> GalSED::add_neb_cont(double qi) {
   auto [x, y] = to_tuple(lamb_flux);
   // default 0 so that extrapolation means that we do not add
   // any contribution to SED when extrapolating out of ga_lamb range
-  auto newga_val = fast_interpolate(vec_ga_lamb, vec_ga_val, x, 0);
+  InterpolateCursor newga_cursor(vec_ga_lamb, vec_ga_val, x, 0);
 
   double scale = c * 1.e-40 / alpha_B * qi * f_ga;
   double flux_neb;
   vector<double> neb_contrib;
   for (size_t k = 0; k < x.size(); k++) {
-    flux_neb = scale / (x[k] * x[k]) * newga_val[k];
+    flux_neb = scale / (x[k] * x[k]) * newga_cursor.next();
     neb_contrib.push_back(flux_neb);
     lamb_flux[k].val += flux_neb;
   }
@@ -848,30 +871,30 @@ void GalSED::generateEmEmpSFR(double sfr, double NUVR) {
 */
 void GalSED::generateEmSpectra(int nstep) {
   // Number of sigma to generate the gaussian.
-  double nbsigma = 6;
+  constexpr double nbsigma = 6;
 
   lamb_flux.clear();
 
-  // Define sigma of the lines
   double sigma[65];
+
+  // Define sigma of the lines
+  // Loop over each emission line considered here in order to define the lambda
+  // array in which to distribute the EL line
   for (size_t j = 0; j < fac_line.size(); j++) {
     // Distribute the flux through an effective sigma width
     // no real idea of width to take (depends on inclination, how the HII
     // regions are distributed, etc) Take 100 km/s
     sigma[j] = 100. * fac_line[j].lamb / c / 2.355 * 1.e13;
-  }
 
-  // Loop over each emission line considered here in order to define the lambda
-  // array in which to distribute the EL line
-  for (size_t j = 0; j < fac_line.size(); j++) {
     // Generate the line only of necessary
     if (fac_line[j].val > 0) {
       // step in lambda
       double step = nbsigma * 2. * sigma[j] / double(nstep);
+      double lb0 = fac_line[j].lamb - nbsigma * sigma[j];
       // Loop to cover the full line
       for (int i = 0; i < nstep; i++) {
         // Lambda corresponding to this index
-        double lb = fac_line[j].lamb - nbsigma * sigma[j] + double(i) * step;
+        double lb = lb0 + double(i) * step;
         // Add it to the emission line spectra
         // Start with a -nbsigma*sigma put at 0
         lamb_flux.emplace_back(lb, 0.);
@@ -898,28 +921,31 @@ void GalSED::generateEmSpectra(int nstep) {
 
   // Add 0 before/after each line
   if (lamb_flux.size() > 0) {
-    vector<oneElLambda> insert_lamb;
     // Loop over all the line elements
-    for (size_t k = 1; k < lamb_flux.size() - 1; k++) {
+    for (auto k = 1; k < lamb_flux.size() - 1; ++k) {
       // if nothing at more than 1A after the considered lambda, it is the end
       // of one line
+      size_t skip = 0;
       if ((lamb_flux[k].lamb + 1.) < lamb_flux[k + 1].lamb) {
-        insert_lamb.emplace_back(lamb_flux[k].lamb + 0.1, 0.);
+        // place after the current
+        lamb_flux.emplace(lamb_flux.begin() + k + 1, lamb_flux[k].lamb + 0.1,
+                          0.);
+        // skip the placed one
+        skip = 1;
       }
       // if nothing at more than 1A below the considered lambda, it is the
       // beginning of a line
       if ((lamb_flux[k - 1].lamb + 1.) < lamb_flux[k].lamb) {
-        insert_lamb.emplace_back(lamb_flux[k].lamb - 0.1, 0.);
+        // place before the current
+        lamb_flux.emplace(lamb_flux.begin() + k, lamb_flux[k].lamb - 0.1, 0.);
+        // repoint to the current
+        k += 1;
       }
+      k += skip;
     }
     // Add val=0 at extreme wavelengths
-    insert_lamb.emplace_back(0, 0.);
-    insert_lamb.emplace_back(10000000., 0.);
-
-    // Add this vector to the first one
-    lamb_flux.insert(lamb_flux.end(), insert_lamb.begin(), insert_lamb.end());
-    // Sort the lambda, necessary in case of overlapp between lines
-    sort(lamb_flux.begin(), lamb_flux.end());
+    lamb_flux.emplace(lamb_flux.begin(), 0, 0.);
+    lamb_flux.emplace_back(10000000., 0.);
   }
 
   return;
@@ -1287,17 +1313,14 @@ void GalSED::rescaleEmLines() {
   // double adjust_line[65] =
   // {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
   // Check
-  int longEL = sizeof(adjust_line) / sizeof(adjust_line[0]);
-  if (longEL != 65)
-    cout << " Error with size of adjust lines " << longEL << endl;
+  static_assert(sizeof(adjust_line) / sizeof(adjust_line[0]) == 65,
+                "Error with size of adjust lines");
 
   // In case the redshift is 0, so fac_line is defined and we apply the same
   // fraction
-  if (fac_line.size() > 0) {
-    for (size_t k = 0; k < fac_line.size(); k++) {
-      if (adjust_line[k] == 1) {
-        fac_line[k].val = fac_line[k].val * fracEm;
-      }
+  for (size_t k = 0; k < fac_line.size(); k++) {
+    if (adjust_line[k] == 1) {
+      fac_line[k].val = fac_line[k].val * fracEm;
     }
   }
 
@@ -1749,7 +1772,7 @@ class LinearCursor {
 };
 }  // namespace
 
-array<double, 6> SED::integrateSED(const flt& filter) {
+array<double, 6> SED::integrateSED(const flt& filter) const {
   // don't integrate if:
   // - the lowest lambda of the SED above the minimum lambda of the filter
   // - the highest lambda of the SED below the maximum lambda of the filter

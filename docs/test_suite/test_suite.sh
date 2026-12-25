@@ -27,6 +27,7 @@ additional_files=[ \
 'examples/COSMOS_MOD.list', \
 'examples/figuresLPZ.py', \
 'examples/spec.py', \
+'ext/LMC_Fitzpatrick.dat', \
 ])"
 
 # Set catalog and config file names
@@ -68,7 +69,7 @@ sedtolib -c $CONFIG_FILE \
     --GAL_SED $LEPHAREDIR/examples/COSMOS_MOD.list  \
     --GAL_LIB LIB_VISTA
 
-mag_gal -c $CONFIG_FILE \
+time mag_gal -c $CONFIG_FILE \
     -t G \
     --GAL_LIB_IN LIB_VISTA \
     --GAL_LIB_OUT VISTA_COSMOS_FREE \

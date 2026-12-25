@@ -111,6 +111,7 @@ vector<double> fast_interpolate(const std::vector<double>& x,
   return out;
 }  // LCOV_EXCL_LINE
 
+
 const vector<opa>& get_opa_vector() {
   // define a static vector that is created once only
   // and the available just calling this function

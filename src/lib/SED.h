@@ -216,7 +216,7 @@ class SED {
    * the filter; returns INVALID_VAL if the SED does not fully cover the
    * filter bandpass
    */
-  array<double, 6> integrateSED(const flt& filter);
+  array<double, 6> integrateSED(const flt& filter) const;
 
   /*! \brief Generate a calibration SED based on the argument calib
    *

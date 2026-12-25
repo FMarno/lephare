@@ -85,6 +85,50 @@ vector<double> fast_interpolate(const std::vector<double>& x,
                                 const std::vector<double>& y,
                                 const std::vector<double>& z, double d);
 
+struct InterpolateCursor {
+  double const* x;
+  double const* y;
+  double const* z;
+  double const* const z_end;
+  double d;
+  double x_min;
+  double x_max;
+  size_t x_size;
+  size_t i;
+
+  InterpolateCursor(const std::vector<double>& x, const std::vector<double>& y,
+                    const std::vector<double>& z, double d)
+      : x(x.data()),
+        y(y.data()),
+        z(z.data()),
+        z_end(z.data() + z.size()),
+        d(d),
+        x_min(x.front()),
+        x_max(x.back()),
+        x_size(x.size()),
+        i(0) {}
+
+  inline bool done() const { return z == z_end; };
+
+  inline double next() {
+    double zk = *z;
+    z += 1;
+    // Out of bounds → return d
+    if (zk < x_min || zk > x_max) {
+      return d;
+    }
+    // Advance i until x[i] <= zk <= x[i+1]
+    while (i + 1 < x_size && x[i + 1] < zk) {
+      ++i;
+    }
+    // Now interpolate between (x[i], y[i]) and (x[i+1], y[i+1])
+    double x0 = x[i], x1 = x[i + 1];
+    double y0 = y[i], y1 = y[i + 1];
+    double t = (zk - x0) / (x1 - x0);
+    return y0 + t * (y1 - y0);
+  }
+};
+
 // LCOV_EXCL_START
 inline string bool2string(const bool& b) {
   string sb;
