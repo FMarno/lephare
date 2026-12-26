@@ -108,6 +108,18 @@ struct InterpolateCursor {
         x_size(x.size()),
         i(0) {}
 
+  InterpolateCursor(double const* x, size_t xn, double const* y,
+                    double const* z, size_t zn, double d)
+      : x(x),
+        y(y),
+        z(z),
+        z_end(z + zn),
+        d(d),
+        x_min(x[0]),
+        x_max(x[xn-1]),
+        x_size(xn),
+        i(0) {}
+
   inline bool done() const { return z == z_end; };
 
   inline double next() {

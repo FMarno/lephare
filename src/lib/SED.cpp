@@ -540,7 +540,6 @@ void SED::apply_extinction(const double ebv, const ext& oneext,
   InterpolateCursor newext_cursor(x, y, z, 0);
 
   for (size_t k = 0; k < z.size(); ++k) {
-    double val = t[k];
     double ext_val = newext_cursor.next();
     // Change the value of the flux according to the dust extinction
     lamb_flux[k].val *= pow(10., -0.4 * ebv * ext_val);
@@ -891,18 +890,23 @@ void GalSED::generateEmSpectra(int nstep) {
       // step in lambda
       double step = nbsigma * 2. * sigma[j] / double(nstep);
       double lb0 = fac_line[j].lamb - nbsigma * sigma[j];
+      auto last_offset = 0;  // emplace may invalidate iterators, so use offsets
       // Loop to cover the full line
       for (int i = 0; i < nstep; i++) {
         // Lambda corresponding to this index
         double lb = lb0 + double(i) * step;
         // Add it to the emission line spectra
+
+        // search for insertion point, probably the back but there could be
+        // overlapping lines
+        auto target = std::lower_bound(lamb_flux.begin() + last_offset,
+                                       lamb_flux.end(), lb);
+        last_offset = std::distance(lamb_flux.begin(), target);
         // Start with a -nbsigma*sigma put at 0
-        lamb_flux.emplace_back(lb, 0.);
+        lamb_flux.emplace(target, lb, 0.);
       }
     }
   }
-  // Sort the lambda, necessary in case of overlapp between lines
-  sort(lamb_flux.begin(), lamb_flux.end());
 
   // Loop over each emission line considered here in order to estimate the flux
   // and sum it to the other lines

@@ -5,6 +5,7 @@
 
 #include "mag.h"
 
+#include <SEDfree.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>  // print output file
@@ -534,50 +535,74 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
 
     // galaxy redshift/distance in the grid
     oneSEDInt.red = gridz_filtered[k];
+    double red = gridz_filtered[k];
     oneSEDInt.distMod = gridDM_filtered[k];
+    double distMod = gridDM_filtered[k];
+
+    auto [lambs, vals] = to_tuple(oneSEDInt.lamb_flux);
 
     // Extrapolate if the lambda coverage isn't correct
-    display_warn = oneSEDInt.warning_integrateSED(allFlt, false);
+    free_warning_integrateSED(lambs, vals, red, allFlt);
 
-    double LbeforeExt = oneSEDInt.trapzd();
+    double LbeforeExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
+
+    oneSEDInt.ebv = ebv[j];
+
+    auto [ext_lambs, ext_vals] = to_tuple(extAll[i].lamb_ext);
 
     // product of the SED with the extinction law
-    oneSEDInt.apply_extinction(ebv[j], extAll[i]);
+    free_apply_extinction(lambs.data(), vals.data(), lambs.size(),
+                          ext_lambs.data(), ext_vals.data(), ext_lambs.size(),
+                          ebv[j]);
+
+    // Indicate what is the value of the ebv and the index of the extinction law
+    oneSEDInt.extlawId = extAll[i].numext;
+
+    double LafterExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
 
     // Difference between the integrated flux with and without
     // extinction (without is computed just above) flux integrate of
     // the lambda range -> erg/s/cm2. It was for the source at 10pc,
     // and then convert erg/s in Lsol
-    double dL =
-        (LbeforeExt - oneSEDInt.trapzd()) / Lsol * (4 * pi * 100 * pow(pc, 2));
+    double dL = (LbeforeExt - LafterExt) / Lsol * (4 * pi * 100 * pow(pc, 2));
     if (oneSEDInt.ltir < 0 && dL > 0) oneSEDInt.ltir = log10(dL);
     // Rescale the B12 to the right dust luminosity (with energy
     // balance) and sum to the stellar continuum is option on.
     if (add_dust) {
-      oneSEDInt.sumSpectra(*B12SED_filtered[k], dL);
+      throw "not implemented";
+      // oneSEDInt.sumSpectra(*B12SED_filtered[k], dL);
     }
 
     // Opacity applied in rest-frame, depending on the redshift of the
     // source
-    oneSEDInt.applyOpa(opaAll);
+    free_applyOpa(lambs.data(), vals.data(), lambs.size(), red, opaAll);
 
     // redshift the SED, and restrict it to the union of the filters
     // support.
-    oneSEDInt.redshift();
-    oneSEDInt.reduce_memory(allFlt);
+    free_redshift(lambs.data(), vals.data(), lambs.size(), red);
+    free_reduce_memory(lambs, vals, red, allFlt);
     // Compute magnitude
     // Loop over the filters
     vector<double> integrated_fluxes;
+    oneSEDInt.lamb_flux = to_aos(lambs, vals);
     oneSEDInt.compute_magnitudes(allFlt, integrated_fluxes);
+    // free_compute_magnitudes(lambs, vals, distMod, allFlt, integrated_fluxes,
+    // mag);
+    // oneSEDInt.mag = mag;
 
     // Compute Milky Way extinction
     if (applyMilkyWayExtinction) {
-      oneSEDInt.compute_milky_way_extinction(milkyWayExtinction, allFlt,
-                                             integrated_fluxes);
+      throw "not implemented";
+      // oneSEDInt.compute_milky_way_extinction(milkyWayExtinction, allFlt,
+      //                                        integrated_fluxes);
     }
 
     // If z>0, no need to keep the spectra
-    if (oneSEDInt.red > 1.e-10) oneSEDInt.lamb_flux.clear();
+    if (oneSEDInt.red > 1.e-10) {
+      oneSEDInt.lamb_flux.clear();
+      lambs.clear();
+      vals.clear();
+    }
 
     // Derive the emission line flux in each filter
     if (emlines[0] == 'E' || emlines[0] == 'P') {
