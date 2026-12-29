@@ -609,8 +609,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
       std::vector<double> em_flux_vals;
 
       // For the emission lines, use only the MW. Change fac_line
-      free_apply_extinction_to_lines(em_lambs, em_vals, ebv[j],
-                                     gridz_filtered[k], mw_ext);
+      free_apply_extinction_to_lines(em_lambs, em_vals, ebv[j], red, mw_ext);
       // rescale the lines as a free parameter
       free_scale(em_vals, fracEm[l]);
 
@@ -621,11 +620,11 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
       // Opacity applied in rest-frame, depending on the redshift of
       // the source
       free_applyOpa(em_flux_lambs.data(), em_flux_vals.data(),
-                    em_flux_lambs.size(), gridz_filtered[k], opaAll);
+                    em_flux_lambs.size(), red, opaAll);
       free_redshift(em_flux_lambs.data(), em_flux_vals.data(),
                     em_flux_lambs.size(), red);
       free_scale(em_flux_vals, pow(10., -0.4 * oneSEDInt.distMod));
-      free_reduce_memory(em_flux_lambs, em_flux_vals, gridz_filtered[j],
+      free_reduce_memory(em_flux_lambs, em_flux_vals, red,
                          allFlt);
 
       if (em_flux_lambs.size() > 0) {
