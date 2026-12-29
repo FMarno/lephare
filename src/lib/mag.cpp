@@ -584,8 +584,8 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     // Compute magnitude
     // Loop over the filters
     vector<double> integrated_fluxes;
-    free_compute_magnitudes(lambs, vals, oneSEDInt.distMod, allFlt, integrated_fluxes, oneSEDInt.mag);
-    oneSEDInt.lamb_flux = to_aos(lambs, vals);
+    free_compute_magnitudes(lambs, vals, oneSEDInt.distMod, allFlt,
+                            integrated_fluxes, oneSEDInt.mag);
 
     // Compute Milky Way extinction
     if (applyMilkyWayExtinction) {
@@ -596,7 +596,6 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
 
     // If z>0, no need to keep the spectra
     if (oneSEDInt.red > 1.e-10) {
-      oneSEDInt.lamb_flux.clear();
       lambs.clear();
       vals.clear();
     }
@@ -605,40 +604,43 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     if (emlines[0] == 'E' || emlines[0] == 'P') {
       // Generate intermediate EM SED, since original one must not
       // change
-      GalSED oneEmInt(oneEm);
-      oneEmInt.ebv = ebv[j];
-      oneEmInt.red = gridz_filtered[k];
+      auto [em_lambs, em_vals] = to_tuple(oneEm.fac_line);
+      std::vector<double> em_flux_lambs;
+      std::vector<double> em_flux_vals;
+
       // For the emission lines, use only the MW. Change fac_line
-      oneEmInt.apply_extinction_to_lines(ebv[j], mw_ext);
+      free_apply_extinction_to_lines(em_lambs, em_vals, ebv[j],
+                                     gridz_filtered[k], mw_ext);
       // rescale the lines as a free parameter
-      oneEmInt.fracEm = fracEm[l];
-      oneEmInt.rescaleEmLines();
-      /*
-      // Decide to not applied.
-      // apply a z dependence of the emission line ratio for OIII
-      oneEmInt.zdepEmLines(1);
-      */
+      free_scale(em_vals, fracEm[l]);
+
       // Generate the spectra with the emission lines
-      oneEmInt.generateEmSpectra(40);
+      free_generateEmSpectra<40>(em_flux_lambs, em_flux_vals, em_lambs,
+                                 em_vals);
+
       // Opacity applied in rest-frame, depending on the redshift of
       // the source
-      oneEmInt.applyOpa(opaAll);
-      // Save the emission lines rest-frame in the continuum SED
-      oneSEDInt.fac_line = oneEmInt.fac_line;
-      //
-      oneEmInt.redshift();
-      oneEmInt.rescale(pow(10., -0.4 * oneSEDInt.distMod));
-      oneEmInt.reduce_memory(allFlt);
-      if (oneEmInt.lamb_flux.size() > 0) {
-        oneSEDInt.flEm = oneEmInt.compute_fluxes(allFlt);
+      free_applyOpa(em_flux_lambs.data(), em_flux_vals.data(),
+                    em_flux_lambs.size(), gridz_filtered[k], opaAll);
+      free_redshift(em_flux_lambs.data(), em_flux_vals.data(),
+                    em_flux_lambs.size(), red);
+      free_scale(em_flux_vals, pow(10., -0.4 * oneSEDInt.distMod));
+      free_reduce_memory(em_flux_lambs, em_flux_vals, gridz_filtered[j],
+                         allFlt);
+
+      if (em_flux_lambs.size() > 0) {
+        oneSEDInt.flEm =
+            free_compute_fluxes(em_flux_lambs, em_flux_vals, allFlt);
       } else {
         oneSEDInt.flEm.assign(allFlt.size(), 0.);
       }
       // indicate that the emission lines have been computed
       oneSEDInt.has_emlines = true;
       oneSEDInt.fracEm = fracEm[l];
-      if (oneSEDInt.red > 1.e-10) oneEmInt.lamb_flux.clear();
+      //  Save the emission lines rest-frame in the continuum SED
+      oneSEDInt.fac_line = to_aos(em_lambs, em_vals);
     }
+    oneSEDInt.lamb_flux = to_aos(lambs, vals);
   }
 
   std::vector<double> magko(allFlt.size());
