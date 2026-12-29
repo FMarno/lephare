@@ -531,22 +531,18 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     auto l = inner_start / gridz_filtered.size();
     // Redshift index
     auto k = inner_start % gridz_filtered.size();
-    GalSED& oneSEDInt = allSED[itr];
+
+    auto [lambs, vals] = to_tuple(allSED[itr].lamb_flux);
+    double ltir = allSED[itr].ltir;
 
     // galaxy redshift/distance in the grid
-    oneSEDInt.red = gridz_filtered[k];
     double red = gridz_filtered[k];
-    oneSEDInt.distMod = gridDM_filtered[k];
     double distMod = gridDM_filtered[k];
-
-    auto [lambs, vals] = to_tuple(oneSEDInt.lamb_flux);
 
     // Extrapolate if the lambda coverage isn't correct
     free_warning_integrateSED(lambs, vals, red, allFlt);
 
     double LbeforeExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
-
-    oneSEDInt.ebv = ebv[j];
 
     auto [ext_lambs, ext_vals] = to_tuple(extAll[i].lamb_ext);
 
@@ -555,9 +551,6 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
                           ext_lambs.data(), ext_vals.data(), ext_lambs.size(),
                           ebv[j]);
 
-    // Indicate what is the value of the ebv and the index of the extinction law
-    oneSEDInt.extlawId = extAll[i].numext;
-
     double LafterExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
 
     // Difference between the integrated flux with and without
@@ -565,7 +558,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     // the lambda range -> erg/s/cm2. It was for the source at 10pc,
     // and then convert erg/s in Lsol
     double dL = (LbeforeExt - LafterExt) / Lsol * (4 * pi * 100 * pow(pc, 2));
-    if (oneSEDInt.ltir < 0 && dL > 0) oneSEDInt.ltir = log10(dL);
+    if (ltir < 0 && dL > 0) ltir = log10(dL);
     // Rescale the B12 to the right dust luminosity (with energy
     // balance) and sum to the stellar continuum is option on.
     if (add_dust) {
@@ -583,9 +576,9 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     free_reduce_memory(lambs, vals, red, allFlt);
     // Compute magnitude
     // Loop over the filters
-    vector<double> integrated_fluxes;
-    free_compute_magnitudes(lambs, vals, oneSEDInt.distMod, allFlt,
-                            integrated_fluxes, oneSEDInt.mag);
+    std::vector<double> integrated_fluxes, mag;
+    free_compute_magnitudes(lambs, vals, distMod, allFlt, integrated_fluxes,
+                            mag);
 
     // Compute Milky Way extinction
     if (applyMilkyWayExtinction) {
@@ -595,10 +588,12 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     }
 
     // If z>0, no need to keep the spectra
-    if (oneSEDInt.red > 1.e-10) {
+    if (red > 1.e-10) {
       lambs.clear();
       vals.clear();
     }
+
+    GalSED& oneSEDInt = allSED[itr];
 
     // Derive the emission line flux in each filter
     if (emlines[0] == 'E' || emlines[0] == 'P') {
@@ -623,9 +618,8 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
                     em_flux_lambs.size(), red, opaAll);
       free_redshift(em_flux_lambs.data(), em_flux_vals.data(),
                     em_flux_lambs.size(), red);
-      free_scale(em_flux_vals, pow(10., -0.4 * oneSEDInt.distMod));
-      free_reduce_memory(em_flux_lambs, em_flux_vals, red,
-                         allFlt);
+      free_scale(em_flux_vals, pow(10., -0.4 * distMod));
+      free_reduce_memory(em_flux_lambs, em_flux_vals, red, allFlt);
 
       if (em_flux_lambs.size() > 0) {
         oneSEDInt.flEm =
@@ -640,6 +634,13 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
       oneSEDInt.fac_line = to_aos(em_lambs, em_vals);
     }
     oneSEDInt.lamb_flux = to_aos(lambs, vals);
+    oneSEDInt.mag = mag;
+    oneSEDInt.red = red;
+    oneSEDInt.distMod = distMod;
+    // Indicate what is the value of the ebv and the index of the extinction law
+    oneSEDInt.extlawId = extAll[i].numext;
+    oneSEDInt.ebv = ebv[j];
+    oneSEDInt.ltir = ltir;
   }
 
   std::vector<double> magko(allFlt.size());
