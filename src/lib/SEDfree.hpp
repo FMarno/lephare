@@ -232,8 +232,7 @@ array<double, 6> free_integrateSED(const std::vector<double>& flux_lamb,
   const oneElVector& trans = filter.lamb_trans;
   const double lo = std::max(flux_lamb.front(), trans.front().lamb);
   const double hi = std::min(flux_lamb.back(), trans.back().lamb);
-
-  SoALinearCursor sed_at(flux_lamb, flux_val);
+  SoALinearCursor sed_at(a);
   LinearCursor trans_at(trans);
   size_t i = 0, j = 0;
   const size_t ni = flux_lamb.size(), nj = trans.size();
@@ -287,10 +286,10 @@ array<double, 6> free_integrateSED(const std::vector<double>& flux_lamb,
 
 void free_compute_magnitudes(const std::vector<double>& flux_lamb,
                              const std::vector<double>& flux_val,
-                             double distMod,
-                             const std::vector<flt>& filters,
+                             double distMod, const std::vector<flt>& filters,
                              std::vector<double>& integrated_fluxes,
                              std::vector<double>& mag) {
+  integrated_fluxes.clear();
   integrated_fluxes.reserve(filters.size());
   for (const auto& filter : filters) {
     // Derive the AB magnitudes in each filter

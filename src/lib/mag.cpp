@@ -584,7 +584,6 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     // Compute magnitude
     // Loop over the filters
     vector<double> integrated_fluxes;
-    //oneSEDInt.compute_magnitudes(allFlt, integrated_fluxes);
     free_compute_magnitudes(lambs, vals, oneSEDInt.distMod, allFlt, integrated_fluxes, oneSEDInt.mag);
     oneSEDInt.lamb_flux = to_aos(lambs, vals);
 

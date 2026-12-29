@@ -167,6 +167,16 @@ if(DEFINED ENV{INCLUDE_COVERAGE} AND DEFINED ENV{SANITIZE_ADDRESS})
 endif()
 
 # ------------------------------------------------------------------------------
+# Reproducible floating point (env-controlled)
+# Disables FMA contraction so that refactors can be compared bit for bit.
+# Must come after -Ofast, which would otherwise re-enable contraction.
+# ------------------------------------------------------------------------------
+if(DEFINED ENV{LEPHARE_NO_FP_CONTRACT})
+  message(STATUS "Disabling floating-point contraction (FMA)")
+  add_compile_options(-ffp-contract=off)
+endif()
+
+# ------------------------------------------------------------------------------
 # Python extension module
 # ------------------------------------------------------------------------------
 add_subdirectory(extern/pybind11)
