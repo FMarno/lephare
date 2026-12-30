@@ -402,6 +402,225 @@ GalMag::GalMag(keymap& key_analysed) : Mag(key_analysed) {
   }
 }
 
+struct valid_extinction {
+  int i;  // extlaw index
+  int j;  // ebv index
+};
+
+vector<GalMagOutput> make_maglib2(
+    GalSED& oneSED, vector<string>& extlaw, const std::vector<double>& gridz,
+    const std::vector<double>& gridT, const std::vector<double>& gridDM,
+    const vector<double>& ebv, vector<double>& fracEm, vector<int>& modext,
+    vector<GalSED>& B12SED, vector<ext>& extAll, const vector<flt>& allFlt,
+    const string& emlines, bool add_dust, bool applyMilkyWayExtinction) {
+  // Read the MW extinction curve to be applied to emission lines
+  // use extlaw.size() as a counter past the last standard extinction file
+  ext mw_ext("MW_seaton.dat", extlaw.size());
+  string mwFile = lepharedir + "/ext/MW_seaton.dat";
+  mw_ext.read(mwFile);
+
+  // Keep only the redshifts in the various grids corresponding to an
+  // age lower than the age of the Universe
+  std::vector<double> gridz_filtered;
+  std::vector<double> gridDM_filtered;
+  std::vector<GalSED*> B12SED_filtered;
+  for (size_t k = 0; k < gridz.size(); ++k) {
+    // Not older than the age of the Universe
+    if (gridT[k] > oneSED.age) {
+      gridz_filtered.push_back(gridz[k]);
+      gridDM_filtered.push_back(gridDM[k]);
+      if (add_dust) {
+        B12SED_filtered.push_back(&B12SED[k]);
+      }
+    }
+  }
+
+  // Check if this SED needs to be extrapolated en blue
+  bool display_warn = false;
+  GalSED oneSEDtest(oneSED);
+  for (int k = 0; k < gridz_filtered.size(); k++) {
+    if (!display_warn) {
+      oneSEDtest.red = gridz_filtered[k];
+      display_warn = oneSEDtest.warning_integrateSED(allFlt, true);
+    }
+  }
+
+  // build the emission line SED. This changes the state of oneSED
+  GalSED oneEm = oneSED.generateEmSED(emlines);
+
+  // extlaw.size()*ebv.size() is likely to be relatively low, so doing this
+  // sequentially is fine
+  std::vector<valid_extinction> valid_indices;
+  for (int i = 0; i < extlaw.size(); i++) {
+    for (int j = 0; j < ebv.size(); j++) {
+      // Select case which need to be considered (no extinction or
+      // extinction in the right model range) Remove all cases with
+      // extinction not in the right model range The condition i==0 only
+      // means that for null extinction the templates are computed only
+      // once, using the first extinction law, and it does not matter which
+      // one this extinction law is.
+      if ((ebv[j] < 1.e-10 && i == 0) ||
+          (ebv[j] > 0 && oneSED.nummod >= modext[i * 2] &&
+           oneSED.nummod <= modext[i * 2 + 1])) {
+        valid_indices.push_back({i, j});
+      }
+    }
+  }
+  size_t valid = valid_indices.size() * fracEm.size() * gridz_filtered.size();
+  vector<GalMagOutput> outs(valid);
+
+  const vector<opa>& opaAll = get_opa_vector();
+
+#pragma omp parallel for schedule(dynamic)
+  for (size_t itr = 0; itr != valid; ++itr) {
+    auto search_idx = itr / (fracEm.size() * gridz_filtered.size());
+    auto inner_start = itr % (fracEm.size() * gridz_filtered.size());
+    auto search = valid_indices[search_idx];
+    // extinction law index
+    auto i = search.i;
+    // EBV index
+    auto j = search.j;
+    // Emission line ratio index
+    auto l = inner_start / gridz_filtered.size();
+    // Redshift index
+    auto k = inner_start % gridz_filtered.size();
+
+    auto [lambs, vals] = to_tuple(oneSED.lamb_flux);
+    double ltir = oneSED.ltir;
+
+    // galaxy redshift/distance in the grid
+    double red = gridz_filtered[k];
+    double distMod = gridDM_filtered[k];
+
+    // Extrapolate if the lambda coverage isn't correct
+    free_warning_integrateSED(lambs, vals, red, allFlt);
+
+    double LbeforeExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
+
+    auto [ext_lambs, ext_vals] = to_tuple(extAll[i].lamb_ext);
+
+    // product of the SED with the extinction law
+    free_apply_extinction(lambs.data(), vals.data(), lambs.size(),
+                          ext_lambs.data(), ext_vals.data(), ext_lambs.size(),
+                          ebv[j]);
+
+    double LafterExt = free_trapzd(lambs.data(), vals.data(), lambs.size());
+
+    // Difference between the integrated flux with and without
+    // extinction (without is computed just above) flux integrate of
+    // the lambda range -> erg/s/cm2. It was for the source at 10pc,
+    // and then convert erg/s in Lsol
+    double dL = (LbeforeExt - LafterExt) / Lsol * (4 * pi * 100 * pow(pc, 2));
+    if (ltir < 0 && dL > 0) ltir = log10(dL);
+    // Rescale the B12 to the right dust luminosity (with energy
+    // balance) and sum to the stellar continuum is option on.
+    if (add_dust) {
+      throw "not implemented";
+      // oneSEDInt.sumSpectra(*B12SED_filtered[k], dL);
+    }
+
+    // Opacity applied in rest-frame, depending on the redshift of the
+    // source
+    free_applyOpa(lambs.data(), vals.data(), lambs.size(), red, opaAll);
+
+    // redshift the SED, and restrict it to the union of the filters
+    // support.
+    free_redshift(lambs.data(), vals.data(), lambs.size(), red);
+    free_reduce_memory(lambs, vals, red, allFlt);
+    // Compute magnitude
+    // Loop over the filters
+    std::vector<double> integrated_fluxes, mag;
+    free_compute_magnitudes(lambs, vals, distMod, allFlt, integrated_fluxes,
+                            mag);
+
+    // Compute Milky Way extinction
+    if (applyMilkyWayExtinction) {
+      throw "not implemented";
+      // oneSEDInt.compute_milky_way_extinction(milkyWayExtinction, allFlt,
+      //                                        integrated_fluxes);
+    }
+
+    // If z>0, no need to keep the spectra
+    if (red > 1.e-10) {
+      lambs.clear();
+      vals.clear();
+    }
+
+    GalMagOutput& out = outs[itr];
+
+    // Derive the emission line flux in each filter
+    if (emlines[0] == 'E' || emlines[0] == 'P') {
+      // Generate intermediate EM SED, since original one must not
+      // change
+      auto [em_lambs, em_vals] = to_tuple(oneEm.fac_line);
+      std::vector<double> em_flux_lambs;
+      std::vector<double> em_flux_vals;
+
+      // For the emission lines, use only the MW. Change fac_line
+      free_apply_extinction_to_lines(em_lambs, em_vals, ebv[j], red, mw_ext);
+      // rescale the lines as a free parameter
+      free_scale(em_vals, fracEm[l]);
+
+      // Generate the spectra with the emission lines
+      free_generateEmSpectra<40>(em_flux_lambs, em_flux_vals, em_lambs,
+                                 em_vals);
+
+      // Opacity applied in rest-frame, depending on the redshift of
+      // the source
+      free_applyOpa(em_flux_lambs.data(), em_flux_vals.data(),
+                    em_flux_lambs.size(), red, opaAll);
+      free_redshift(em_flux_lambs.data(), em_flux_vals.data(),
+                    em_flux_lambs.size(), red);
+      free_scale(em_flux_vals, pow(10., -0.4 * distMod));
+      free_reduce_memory(em_flux_lambs, em_flux_vals, red, allFlt);
+
+      if (em_flux_lambs.size() > 0) {
+        out.flEm = free_compute_fluxes(em_flux_lambs, em_flux_vals, allFlt);
+      } else {
+        out.flEm.assign(allFlt.size(), 0.);
+      }
+      // indicate that the emission lines have been computed
+      out.has_emlines = true;
+      out.fracEm = fracEm[l];
+      //  Save the emission lines rest-frame in the continuum SED
+      out.fac_lamb = em_lambs;
+      out.fac_val = em_vals;
+    }
+    out.flux_lamb = lambs;
+    out.flux_val = vals;
+    out.mag = mag;
+    out.red = red;
+    out.distMod = distMod;
+    // Indicate what is the value of the ebv and the index of the extinction law
+    out.extlawId = extAll[i].numext;
+    out.ebv = ebv[j];
+    out.ltir = ltir;
+  }
+
+  std::vector<double> magko(allFlt.size());
+
+  // Now take all the SED for the current initial template
+  // Compute the K-correction, and save to file.
+  for (size_t k = 0; k < outs.size(); k++) {
+    // compute k-correction
+    if (outs[k].red < 1.e-5) {
+      // keep the magnitude at z=0 and put the k-correction at 0
+      // note: magko is saved here, just to be used in the else statement
+      // coming next. The ordering is guaranteed in the main loop
+      magko = outs[k].mag;
+      outs[k].kcorr.assign(allFlt.size(), 0.);
+    } else {
+      // compute the k-correction mag(z)-mag(z=0)
+      for (size_t itf = 0; itf < allFlt.size(); itf++) {
+        outs[k].kcorr.push_back(outs[k].mag[itf] - outs[k].distMod -
+                                magko[itf]);
+      }
+    }
+  }
+
+  return outs;
+}
+
 // Only for galaxies
 // Read the binary file containing the SEDs (file created by sedtolib)
 // Redshift the SED and apply the extinction and opacity
@@ -426,9 +645,12 @@ void GalMag::read_SED() {
     // read one SED in the binary file
     oneSED.readSEDBin(ssedIn);
     // build the library of SEDs that modify the initial template SED
-    vector<GalSED> seds = make_maglib(oneSED);
-    // write the result in file
-    write_mag(seds);
+    vector<GalMagOutput> outs = make_maglib2(
+        oneSED, extlaw, gridz, gridT, gridDM, ebv, fracEm, modext, B12SED,
+        extAll, allFlt, emlines, add_dust, applyMilkyWayExtinction);
+    for (const auto& out : outs) {
+      free_writeMag(out, outasc, oneSED, sbinOut, sdatOut, allFlt, magtyp);
+    }
 
     // Stop the code if only 2% of the memory left
 #ifdef _linux
@@ -448,11 +670,6 @@ void GalMag::read_SED() {
 #endif
   }  // end of while loop
 }
-
-struct valid_extinction {
-  int i;  // extlaw index
-  int j;  // ebv index
-};
 
 vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
   // Display the considered template

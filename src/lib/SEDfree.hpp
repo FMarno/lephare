@@ -476,4 +476,85 @@ void free_compute_magnitudes(const std::vector<double>& flux_lamb,
     mag.push_back(val);
   }
 }
+
+struct GalMagOutput {
+  std::vector<double> flux_lamb;
+  std::vector<double> flux_val;
+  std::vector<double> fac_lamb;
+  std::vector<double> fac_val;
+  std::vector<double> mag, flEm, kcorr;
+  double fracEm, red, distMod, ebv, ltir;
+  int extlawId;
+  bool has_emlines;
+};
+
+/*
+  Write the predicted magnitudes in binary format for the galaxy library
+  Result of mag_gal
+*/
+void free_writeMag(const GalMagOutput& out, bool outasc, const GalSED& oneSED,
+                   ofstream& ofsBin, ofstream& ofsDat,
+                   const vector<flt>& allFilters, const string& magtyp) {
+  // number of filters
+  int nbFlt = out.mag.size();
+
+  ofsBin.write((char*)&oneSED.luv, sizeof(double));
+  ofsBin.write((char*)&oneSED.lopt, sizeof(double));
+  ofsBin.write((char*)&oneSED.lnir, sizeof(double));
+  ofsBin.write((char*)&out.ltir, sizeof(double));
+  ofsBin.write((char*)&oneSED.mass, sizeof(double));
+  ofsBin.write((char*)&oneSED.sfr, sizeof(double));
+  ofsBin.write((char*)&oneSED.zmet, sizeof(double));
+  ofsBin.write((char*)&oneSED.tau, sizeof(double));
+  ofsBin.write((char*)&oneSED.d4000, sizeof(double));
+
+  // Write the library in a binary file
+  ofsBin.write((char*)&oneSED.nummod, sizeof(int));   // Index du template
+  ofsBin.write((char*)&out.extlawId, sizeof(int));    // type du model
+  ofsBin.write((char*)&out.ebv, sizeof(double));      // E(B-V)
+  ofsBin.write((char*)&out.fracEm, sizeof(double));   // fracEm index
+  ofsBin.write((char*)&out.red, sizeof(double));      // redshift
+  ofsBin.write((char*)&out.distMod, sizeof(double));  // distance modulus
+  ofsBin.write((char*)&oneSED.age, sizeof(double));      // age
+  ofsBin.write((char*)&nbFlt, sizeof(int));            // Number of filters
+
+  // Write the predicted magnitudes
+  ofsBin.write((char*)out.mag.data(), sizeof(double) * nbFlt);
+  // Write the k-correction
+  ofsBin.write((char*)out.kcorr.data(), sizeof(double) * nbFlt);
+
+  // Write the extinction values
+  if (oneSED.has_mw_galametz) {
+    throw "not implemented";
+  }
+
+  // Write the emission lines
+  if (out.has_emlines) {
+    // Write the flux predicted into the filters
+    ofsBin.write((char*)out.flEm.data(), sizeof(double) * nbFlt);
+    // Don't write the flux at z>0, to save RAM. With such cleaning, no z
+    // dependency on line ratio can be implemented.
+    if (out.red < 1.e-20) {
+      // Write the line fluxes
+      int nbEm = out.fac_lamb.size();
+      ofsBin.write((char*)&(nbEm), sizeof(int));
+      ofsBin.write((char*)out.fac_lamb.data(), sizeof(double) * nbEm);
+      ofsBin.write((char*)out.fac_val.data(), sizeof(double) * nbEm);
+    }
+  }
+
+  // Write the spectra only if the redshift is 0, for the output .spec
+  if (out.red < 1.e-20) {
+    // Write the continuum spectra
+    int nbLamb = out.flux_lamb.size();
+    ofsBin.write((char*)&(nbLamb), sizeof(int));
+    ofsBin.write((char*)out.flux_lamb.data(), sizeof(double) * nbLamb);
+    ofsBin.write((char*)out.flux_val.data(), sizeof(double) * nbLamb);
+  }
+
+  // Case with the ascii file
+  if (outasc) {
+    throw "not implemented";
+  }
+}
 }  // namespace
