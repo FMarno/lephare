@@ -384,40 +384,16 @@ void SED::sumSpectra(SED addSED, const double rescal) {
   oneElVector allpoints;
   allpoints.reserve(x1.size() + x2.size());
 
-  double const* x1_next = x1.data();
-  double const* y1_next = y1.data();
-  double const* x2_next = x2.data();
-  double const* y2_next = y2.data();
-
-  double x_prev = 0;
-
-  size_t total = x1.size() + x2.size();
-  size_t i = 0;
-  while (i != total) {
-    if (i != 0) {
-      while (*x1_next == x_prev) {
-        x1_next += 1;
-      }
-      while (*x2_next == x_prev) {
-        x2_next += 1;
-      }
-    }
-    if (*x1_next <= *x2_next) {
-      double val1 = y1_next[0] + rescal * newy2_cursor.next();
-      allpoints.emplace_back(*x1_next, val1);
-      x_prev = *x1_next;
-      x1_next++;
-      y1_next++;
-    } else {
-      double val2 = newy1_cursor.next() + rescal * y2_next[0];
-      allpoints.emplace_back(*x2_next, val2);
-      x_prev = *x2_next;
-      x2_next++;
-      y2_next++;
-    }
-    i += 1;
+  for (size_t k = 0; k < x1.size(); k++) {
+    allpoints.emplace_back(x1[k], y1[k] + rescal * newy2_cursor.next());
+  }
+  for (size_t k = 0; k < x2.size(); k++) {
+    allpoints.emplace_back(x2[k], newy1_cursor.next() + rescal * y2[k]);
   }
 
+  std::sort(allpoints.begin(), allpoints.end());
+  allpoints.erase(std::unique(allpoints.begin(), allpoints.end()),
+                  allpoints.end());
   lamb_flux = std::move(allpoints);
 
   return;
@@ -455,8 +431,8 @@ void SED::reduce_memory(const vector<flt>& allFlt) {
     }
 
     // Keep the two extreme for interpolation
-    lamb_flux[lamb_flux.size()-1-skipped] = lamb_flux[lamb_flux.size()-1];
-    lamb_flux.resize(lamb_flux.size() - skipped, oneElLambda(0,0));
+    lamb_flux[lamb_flux.size() - 1 - skipped] = lamb_flux[lamb_flux.size() - 1];
+    lamb_flux.resize(lamb_flux.size() - skipped, oneElLambda(0, 0));
     lamb_flux.shrink_to_fit();
   }
 }
