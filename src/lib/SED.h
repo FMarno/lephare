@@ -483,7 +483,7 @@ class GalSED : public SED {
     fracEm = p.fracEm;
   };
 
-  GalSED() : SED("") {};
+  GalSED() : SED("") {}
 
   /// Standard constructor
   GalSED(const string nameC, int nummodC = 0);

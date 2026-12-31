@@ -410,6 +410,7 @@ struct GalMagOutput {
   double fracEm, red, distMod, ebv, ltir;
   int extlawId;
   bool has_emlines;
+  bool has_mw_galametz;
 };
 
 /*
@@ -721,6 +722,7 @@ vector<OutT> GalMag::make_maglib_impl(GalSED& oneSED) {
       outs[itr].ltir = oneSEDInt.ltir;
       outs[itr].extlawId = oneSEDInt.extlawId;
       outs[itr].has_emlines = oneSEDInt.has_emlines;
+      outs[itr].has_mw_galametz = oneSEDInt.has_mw_galametz;
     }
   }
 
