@@ -402,15 +402,18 @@ GalMag::GalMag(keymap& key_analysed) : Mag(key_analysed) {
 }
 
 struct GalMagOutput {
+  std::vector<double> mag;
+  std::vector<double> kcorr;
+  std::vector<double> milky_way_extinction;
+  std::vector<double> flEm;
   std::vector<double> flux_lamb;
   std::vector<double> flux_val;
   std::vector<double> fac_lamb;
   std::vector<double> fac_val;
-  std::vector<double> mag, flEm, kcorr;
-  double fracEm, red, distMod, ebv, ltir;
+  double ltir, ebv, fracEm, red, distMod, band_pass_correction;
   int extlawId;
-  bool has_emlines;
   bool has_mw_galametz;
+  bool has_emlines;
 };
 
 /*
@@ -449,8 +452,10 @@ void GalMag_writeMag(const GalMagOutput& out, bool outasc, const GalSED& oneSED,
   ofsBin.write((char*)out.kcorr.data(), sizeof(double) * nbFlt);
 
   // Write the extinction values
-  if (oneSED.has_mw_galametz) {
-    throw "not implemented";
+  if (out.has_mw_galametz) {
+    ofsBin.write((char*)out.milky_way_extinction.data(),
+                 sizeof(double) * nbFlt);
+    ofsBin.write((char*)&out.band_pass_correction, sizeof(double));
   }
 
   // Write the emission lines
@@ -479,7 +484,35 @@ void GalMag_writeMag(const GalMagOutput& out, bool outasc, const GalSED& oneSED,
 
   // Case with the ascii file
   if (outasc) {
-    throw "not implemented";
+    ofsDat << setw(6) << oneSED.nummod << " ";
+    // start the numbering of attenuation curves at 1 in output
+    ofsDat << setw(3) << out.extlawId + 1 << " ";
+    ofsDat << setw(3) << out.ebv << " ";
+    ofsDat << setw(12) << out.fracEm << " ";
+    ofsDat << setw(5) << out.red << " ";
+    ofsDat << setw(12) << out.distMod << " ";
+    ofsDat << setw(12) << oneSED.age << " ";
+    ofsDat << setw(4) << nbFlt << " ";
+    if (magtyp[0] != 'V') {  // AB
+      for (int k = 0; k < nbFlt; k++) {
+        ofsDat << setw(6) << out.mag[k] << " ";
+      }
+    } else {  // VEGA
+      for (int k = 0; k < nbFlt; k++) {
+        ofsDat << setw(6) << out.mag[k] + allFilters[k].ab << " ";
+      }
+    }
+    for (int k = 0; k < nbFlt; k++) {
+      ofsDat << setw(6) << out.kcorr[k] << " ";
+    }
+    // Write the extinction values
+    if (out.has_mw_galametz) {
+      for (int k = 0; k < nbFlt; k++) {
+        ofsDat << setw(6) << out.milky_way_extinction[k] << " ";
+      }
+      ofsDat << setw(6) << out.band_pass_correction << " ";
+    }
+    ofsDat << endl;
   }
 }
 
@@ -707,19 +740,25 @@ vector<OutT> GalMag::make_maglib_impl(GalSED& oneSED) {
     if constexpr (std::is_same_v<GalSED, OutT>) {
       outs[itr] = oneSEDInt;
     } else {
+      outs[itr].mag = std::move(oneSEDInt.mag);
+      outs[itr].milky_way_extinction =
+          std::move(oneSEDInt.milky_way_extinction);
+      outs[itr].flEm = std::move(oneSEDInt.flEm);
+
       auto [f, v] = to_tuple(oneSEDInt.lamb_flux);
       outs[itr].flux_lamb = std::move(f);
       outs[itr].flux_val = std::move(v);
+
       auto [fac_f, fac_v] = to_tuple(oneSEDInt.fac_line);
       outs[itr].fac_lamb = std::move(fac_f);
       outs[itr].fac_val = std::move(fac_v);
-      outs[itr].mag = std::move(oneSEDInt.mag);
-      outs[itr].flEm = std::move(oneSEDInt.flEm);
+
+      outs[itr].ltir = oneSEDInt.ltir;
+      outs[itr].ebv = oneSEDInt.ebv;
       outs[itr].fracEm = oneSEDInt.fracEm;
       outs[itr].red = oneSEDInt.red;
       outs[itr].distMod = oneSEDInt.distMod;
-      outs[itr].ebv = oneSEDInt.ebv;
-      outs[itr].ltir = oneSEDInt.ltir;
+      outs[itr].band_pass_correction = oneSEDInt.band_pass_correction;
       outs[itr].extlawId = oneSEDInt.extlawId;
       outs[itr].has_emlines = oneSEDInt.has_emlines;
       outs[itr].has_mw_galametz = oneSEDInt.has_mw_galametz;
