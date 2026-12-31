@@ -506,9 +506,11 @@ void GalMag::read_SED() {
     // read one SED in the binary file
     oneSED.readSEDBin(ssedIn);
     // build the library of SEDs that modify the initial template SED
-    vector<GalSED> seds = make_maglib(oneSED);
+    vector<GalMagOutput> outs = make_maglib_impl<GalMagOutput>(oneSED);
     // write the result in file
-    write_mag(seds);
+    for (auto& out : outs) {
+      GalMag_writeMag(out, outasc, oneSED, sbinOut, sdatOut, allFlt, magtyp);
+    }
 
     // Stop the code if only 2% of the memory left
 #ifdef _linux
