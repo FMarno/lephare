@@ -69,7 +69,7 @@ class Mag {
   /// @param key_analysed: map of keyword/value pairs parsed from the
   /// configuration file and command line
   Mag(keymap& key_analysed);
-  Mag(){};
+  Mag() {};
   virtual ~Mag();
 
   /// read the extinction laws into attribute extAll (vector of vectors of type
@@ -122,8 +122,8 @@ class StarMag : public Mag {
   /// Build a StarMag instance and read the star-specific keywords
   /// @param key_analysed: map of keyword/value pairs
   StarMag(keymap& key_analysed);
-  StarMag(){};  // LCOV_EXCL_LINE
-  ~StarMag(){};
+  StarMag() {};  // LCOV_EXCL_LINE
+  ~StarMag() {};
 
   void print_info();
   void read_SED();
@@ -143,8 +143,8 @@ class QSOMag : public Mag {
   /// Build a QSOMag instance and read the QSO-specific keywords
   /// @param key_analysed: map of keyword/value pairs
   QSOMag(keymap& key_analysed);
-  QSOMag(){};  // LCOV_EXCL_LINE
-  ~QSOMag(){};
+  QSOMag() {};  // LCOV_EXCL_LINE
+  ~QSOMag() {};
 
   void print_info();
   void read_SED();
@@ -167,8 +167,8 @@ class GalMag : public Mag {
   /// Build a GalMag instance and read the galaxy-specific keywords
   /// @param key_analysed: map of keyword/value pairs
   GalMag(keymap& key_analysed);
-  GalMag(){};
-  ~GalMag(){};
+  GalMag() {};
+  ~GalMag() {};
 
   void print_info();
   void read_SED();
@@ -182,6 +182,10 @@ class GalMag : public Mag {
   /// Write the magnitudes of the input SEDs to the output library files
   /// @param seds: SEDs (with their magnitudes already computed) to write out
   void write_mag(const vector<GalSED>& seds);
+
+ private:
+  template <typename OutT>
+  vector<OutT> make_maglib_impl(GalSED& oneSED);
 };
 
 #endif /* MAG_H_ */

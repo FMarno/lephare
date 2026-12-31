@@ -401,6 +401,87 @@ GalMag::GalMag(keymap& key_analysed) : Mag(key_analysed) {
   }
 }
 
+struct GalMagOutput {
+  std::vector<double> flux_lamb;
+  std::vector<double> flux_val;
+  std::vector<double> fac_lamb;
+  std::vector<double> fac_val;
+  std::vector<double> mag, flEm, kcorr;
+  double fracEm, red, distMod, ebv, ltir;
+  int extlawId;
+  bool has_emlines;
+};
+
+/*
+  Write the predicted magnitudes in binary format for the galaxy library
+  Result of mag_gal
+*/
+void GalMag_writeMag(const GalMagOutput& out, bool outasc, const GalSED& oneSED,
+                     ofstream& ofsBin, ofstream& ofsDat,
+                     const vector<flt>& allFilters, const string& magtyp) {
+  // number of filters
+  int nbFlt = out.mag.size();
+
+  ofsBin.write((char*)&oneSED.luv, sizeof(double));
+  ofsBin.write((char*)&oneSED.lopt, sizeof(double));
+  ofsBin.write((char*)&oneSED.lnir, sizeof(double));
+  ofsBin.write((char*)&out.ltir, sizeof(double));
+  ofsBin.write((char*)&oneSED.mass, sizeof(double));
+  ofsBin.write((char*)&oneSED.sfr, sizeof(double));
+  ofsBin.write((char*)&oneSED.zmet, sizeof(double));
+  ofsBin.write((char*)&oneSED.tau, sizeof(double));
+  ofsBin.write((char*)&oneSED.d4000, sizeof(double));
+
+  // Write the library in a binary file
+  ofsBin.write((char*)&oneSED.nummod, sizeof(int));   // Index du template
+  ofsBin.write((char*)&out.extlawId, sizeof(int));    // type du model
+  ofsBin.write((char*)&out.ebv, sizeof(double));      // E(B-V)
+  ofsBin.write((char*)&out.fracEm, sizeof(double));   // fracEm index
+  ofsBin.write((char*)&out.red, sizeof(double));      // redshift
+  ofsBin.write((char*)&out.distMod, sizeof(double));  // distance modulus
+  ofsBin.write((char*)&oneSED.age, sizeof(double));   // age
+  ofsBin.write((char*)&nbFlt, sizeof(int));           // Number of filters
+
+  // Write the predicted magnitudes
+  ofsBin.write((char*)out.mag.data(), sizeof(double) * nbFlt);
+  // Write the k-correction
+  ofsBin.write((char*)out.kcorr.data(), sizeof(double) * nbFlt);
+
+  // Write the extinction values
+  if (oneSED.has_mw_galametz) {
+    throw "not implemented";
+  }
+
+  // Write the emission lines
+  if (out.has_emlines) {
+    // Write the flux predicted into the filters
+    ofsBin.write((char*)out.flEm.data(), sizeof(double) * nbFlt);
+    // Don't write the flux at z>0, to save RAM. With such cleaning, no z
+    // dependency on line ratio can be implemented.
+    if (out.red < 1.e-20) {
+      // Write the line fluxes
+      int nbEm = out.fac_lamb.size();
+      ofsBin.write((char*)&(nbEm), sizeof(int));
+      ofsBin.write((char*)out.fac_lamb.data(), sizeof(double) * nbEm);
+      ofsBin.write((char*)out.fac_val.data(), sizeof(double) * nbEm);
+    }
+  }
+
+  // Write the spectra only if the redshift is 0, for the output .spec
+  if (out.red < 1.e-20) {
+    // Write the continuum spectra
+    int nbLamb = out.flux_lamb.size();
+    ofsBin.write((char*)&(nbLamb), sizeof(int));
+    ofsBin.write((char*)out.flux_lamb.data(), sizeof(double) * nbLamb);
+    ofsBin.write((char*)out.flux_val.data(), sizeof(double) * nbLamb);
+  }
+
+  // Case with the ascii file
+  if (outasc) {
+    throw "not implemented";
+  }
+}
+
 // Only for galaxies
 // Read the binary file containing the SEDs (file created by sedtolib)
 // Redshift the SED and apply the extinction and opacity
@@ -453,7 +534,11 @@ struct valid_extinction {
   int j;  // ebv index
 };
 
-vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
+template <typename OutT>
+vector<OutT> GalMag::make_maglib_impl(GalSED& oneSED) {
+  static_assert(std::is_same_v<GalMagOutput, OutT> ||
+                std::is_same_v<GalSED, OutT>);
+
   // Display the considered template
   if (verbose) {
     cout << "start SED " << oneSED.name << "  \r " << flush;
@@ -513,7 +598,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     }
   }
   size_t valid = valid_indices.size() * fracEm.size() * gridz_filtered.size();
-  vector<GalSED> allSED(valid, oneSED);
+  vector<OutT> outs(valid);
 
 #pragma omp parallel for schedule(dynamic)
   for (size_t itr = 0; itr != valid; ++itr) {
@@ -528,7 +613,7 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
     auto l = inner_start / gridz_filtered.size();
     // Redshift index
     auto k = inner_start % gridz_filtered.size();
-    GalSED& oneSEDInt = allSED[itr];
+    GalSED oneSEDInt = oneSED;
 
     // galaxy redshift/distance in the grid
     oneSEDInt.red = gridz_filtered[k];
@@ -615,30 +700,54 @@ vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
       oneSEDInt.fracEm = fracEm[l];
       if (oneSEDInt.red > 1.e-10) oneEmInt.lamb_flux.clear();
     }
+
+    if constexpr (std::is_same_v<GalSED, OutT>) {
+      outs[itr] = oneSEDInt;
+    } else {
+      auto [f, v] = to_tuple(oneSEDInt.lamb_flux);
+      outs[itr].flux_lamb = std::move(f);
+      outs[itr].flux_val = std::move(v);
+      auto [fac_f, fac_v] = to_tuple(oneSEDInt.fac_line);
+      outs[itr].fac_lamb = std::move(fac_f);
+      outs[itr].fac_val = std::move(fac_v);
+      outs[itr].mag = std::move(oneSEDInt.mag);
+      outs[itr].flEm = std::move(oneSEDInt.flEm);
+      outs[itr].fracEm = oneSEDInt.fracEm;
+      outs[itr].red = oneSEDInt.red;
+      outs[itr].distMod = oneSEDInt.distMod;
+      outs[itr].ebv = oneSEDInt.ebv;
+      outs[itr].ltir = oneSEDInt.ltir;
+      outs[itr].extlawId = oneSEDInt.extlawId;
+      outs[itr].has_emlines = oneSEDInt.has_emlines;
+    }
   }
 
   std::vector<double> magko(allFlt.size());
 
   // Now take all the SED for the current initial template
   // Compute the K-correction, and save to file.
-  for (size_t k = 0; k < allSED.size(); k++) {
+  for (size_t k = 0; k < outs.size(); k++) {
     // compute k-correction
-    if (allSED[k].red < 1.e-5) {
+    if (outs[k].red < 1.e-5) {
       // keep the magnitude at z=0 and put the k-correction at 0
       // note: magko is saved here, just to be used in the else statement
       // coming next. The ordering is guaranteed in the main loop
-      magko = allSED[k].mag;
-      allSED[k].kcorr.assign(allFlt.size(), 0.);
+      magko = outs[k].mag;
+      outs[k].kcorr.assign(allFlt.size(), 0.);
     } else {
       // compute the k-correction mag(z)-mag(z=0)
       for (size_t itf = 0; itf < allFlt.size(); itf++) {
-        allSED[k].kcorr.push_back(allSED[k].mag[itf] - allSED[k].distMod -
-                                  magko[itf]);
+        outs[k].kcorr.push_back(outs[k].mag[itf] - outs[k].distMod -
+                                magko[itf]);
       }
     }
   }
 
-  return allSED;
+  return outs;
+}
+
+vector<GalSED> GalMag::make_maglib(GalSED& oneSED) {
+  return make_maglib_impl<GalSED>(oneSED);
 }
 
 void GalMag::write_mag(const vector<GalSED>& seds) {

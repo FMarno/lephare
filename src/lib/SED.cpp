@@ -1749,7 +1749,7 @@ class LinearCursor {
 };
 }  // namespace
 
-array<double, 6> SED::integrateSED(const flt& filter) {
+array<double, 6> SED::integrateSED(const flt& filter) const {
   // don't integrate if:
   // - the lowest lambda of the SED above the minimum lambda of the filter
   // - the highest lambda of the SED below the maximum lambda of the filter
